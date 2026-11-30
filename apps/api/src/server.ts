@@ -74,7 +74,10 @@ app.post<{ Body: CreateRoomBody }>('/rooms', {
   const hostToken = randomBytes(32).toString('hex');
   const hostTokenHash = createHash('sha256').update(hostToken).digest('hex');
 
-  const result = await pool.query<{ room_id: string }>(
+  const result = await pool.query<{
+  room_id: string;
+  access_expires_at: Date;
+  }>(
     `WITH new_room AS (
        INSERT INTO rooms (
          question,
@@ -85,6 +88,7 @@ app.post<{ Body: CreateRoomBody }>('/rooms', {
        )
        SELECT $1, $2, $3::timestamptz, $4::timestamptz, $6
        WHERE $3::timestamptz > now()
+       AND $4::timestamptz <= now() + interval '48 hours'
        RETURNING id
      )
      INSERT INTO memberships (
@@ -94,7 +98,7 @@ app.post<{ Body: CreateRoomBody }>('/rooms', {
        session_token_hash
      )
      SELECT id, $5, 'host', $7 FROM new_room
-     RETURNING room_id`,
+     RETURNING room_id, access_expires_at`,
     [
       question,
       participantLimit,
@@ -110,7 +114,7 @@ app.post<{ Body: CreateRoomBody }>('/rooms', {
 
   if (!createdHostRow) {
     return reply.code(400).send({
-      message: 'The nomination deadline must be in the future.',
+      message: 'Nominations must close in the future, and voting must end within 48 hours.',
     });
   }
 
@@ -121,6 +125,7 @@ app.post<{ Body: CreateRoomBody }>('/rooms', {
     availableSlots: participantLimit - 1,
     inviteCode,
     hostToken,
+    accessExpiresAt: createdHostRow.access_expires_at,
   });
 });
 
@@ -184,14 +189,17 @@ app.post<{ Body: JoinRoomBody }>('/rooms/join', {
     const joinedCount = countResult.rows[0].joined_count;
     const hasSpace = joinedCount < room.participant_limit;
 
-    const memberResult = await client.query<{ id: string }>(
+    const memberResult = await client.query<{
+      id: string;
+      access_expires_at: Date;
+    }>(
       `INSERT INTO memberships (room_id, display_name, role, session_token_hash)
        SELECT id, $2, 'guest', $3
        FROM rooms
        WHERE id = $1
          AND nominations_close_at > clock_timestamp()
          AND $4::boolean
-       RETURNING id`,
+       RETURNING id, access_expires_at`,
       [room.id, displayName, tokenHash, hasSpace],
     );
 
@@ -210,6 +218,7 @@ app.post<{ Body: JoinRoomBody }>('/rooms/join', {
       joinedCount: joinedCount + 1,
       availableSlots: room.participant_limit - joinedCount - 1,
       guestToken,
+      accessExpiresAt: memberResult.rows[0].access_expires_at,
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -217,6 +226,47 @@ app.post<{ Body: JoinRoomBody }>('/rooms/join', {
   } finally {
     client.release();
   }
+});
+
+// POST /rooms/open
+
+app.post('/rooms/open', async (request, reply) => {
+  const code = /^Bearer ([0-9a-f]{64})$/i
+    .exec(request.headers.authorization ?? '')?.[1];
+
+  if (!code) {
+    return reply.code(401).send({
+      message: 'Enter your 64-character private access code. Use shared invite codes to join.',
+    });
+  }
+
+  const codeHash = createHash('sha256')
+    .update(code.toLowerCase())
+    .digest('hex');
+
+  const result = await pool.query<{
+    roomId: string;
+    role: 'host' | 'guest';
+    accessExpiresAt: Date;
+  }>(
+    `SELECT room_id AS "roomId",
+            role,
+            access_expires_at AS "accessExpiresAt"
+     FROM memberships
+     WHERE session_token_hash = $1
+       AND access_expires_at > statement_timestamp()`,
+    [codeHash],
+  );
+
+  const membership = result.rows[0];
+
+  if (!membership) {
+    return reply.code(401).send({
+      message: 'This private access code is invalid or has expired.',
+    });
+  }
+
+  return membership;
 });
 
 // GET /rooms/:roomId
@@ -239,7 +289,7 @@ app.get<{ Params: { roomId: string } }>('/rooms/:roomId', {
     return reply.code(401).send({ message: 'A room session token is required.' });
   }
 
-  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const tokenHash = createHash('sha256').update(token.toLowerCase()).digest('hex');
 
   const result = await pool.query(
     `SELECT r.id AS "roomId",
@@ -248,6 +298,7 @@ app.get<{ Params: { roomId: string } }>('/rooms/:roomId', {
             r.nominations_close_at AS "nominationsCloseAt",
             r.voting_closes_at AS "votingClosesAt",
             m.role,
+            b.nomination_id AS "myNominationId",
             (SELECT count(*)::int
              FROM memberships
              WHERE room_id = r.id) AS "joinedCount",
@@ -258,7 +309,10 @@ app.get<{ Params: { roomId: string } }>('/rooms/:roomId', {
             END AS phase
      FROM rooms AS r
      JOIN memberships AS m ON m.room_id = r.id
-     WHERE r.id = $1 AND m.session_token_hash = $2`,
+     LEFT JOIN ballots AS b ON b.membership_id = m.id
+     WHERE r.id = $1 AND m.session_token_hash = $2
+     AND m.access_expires_at > statement_timestamp()`,
+     
     [request.params.roomId, tokenHash],
   );
 
@@ -312,27 +366,34 @@ app.post<{
     return reply.code(400).send({ message: 'Enter a nomination title.' });
   }
 
-  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const tokenHash = createHash('sha256').update(token.toLowerCase()).digest('hex');
 
   const result = await pool.query<{
     id: string | null;
     title: string | null;
   }>(
     `WITH member AS (
-       SELECT m.id, r.nominations_close_at
-       FROM memberships AS m
-       JOIN rooms AS r ON r.id = m.room_id
-       WHERE r.id = $1 AND m.session_token_hash = $2
-     ), new_nomination AS (
-       INSERT INTO nominations (membership_id, title)
-       SELECT id, $3
-       FROM member
-       WHERE nominations_close_at > clock_timestamp()
-       RETURNING id, title
-     )
-     SELECT n.id, n.title
-     FROM member
-     LEFT JOIN new_nomination AS n ON true`,
+      SELECT m.id, m.access_expires_at, r.nominations_close_at
+      FROM memberships AS m
+      JOIN rooms AS r ON r.id = m.room_id
+      WHERE r.id = $1
+        AND m.session_token_hash = $2
+        AND m.access_expires_at > clock_timestamp()
+    ), saved_nomination AS (
+    INSERT INTO nominations (membership_id, title)
+    SELECT id, $3
+    FROM member
+    WHERE nominations_close_at > clock_timestamp()
+      AND access_expires_at > clock_timestamp()
+    ON CONFLICT (membership_id) DO UPDATE
+    SET title = EXCLUDED.title
+    WHERE clock_timestamp() < (SELECT nominations_close_at FROM member)
+      AND clock_timestamp() < (SELECT access_expires_at FROM member)
+    RETURNING id, title
+    )
+    SELECT n.id, n.title
+    FROM member
+    LEFT JOIN saved_nomination AS n ON true`,
     [request.params.roomId, tokenHash, title],
   );
 
@@ -371,7 +432,7 @@ app.get<{ Params: { roomId: string } }>('/rooms/:roomId/nominations', {
     });
   }
 
-  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const tokenHash = createHash('sha256').update(token.toLowerCase()).digest('hex');
 
   const result = await pool.query<{
     nominations: { id: string; title: string }[];
@@ -390,7 +451,8 @@ app.get<{ Params: { roomId: string } }>('/rooms/:roomId/nominations', {
      ) AS nominations
      FROM memberships AS viewer
      WHERE viewer.room_id = $1
-       AND viewer.session_token_hash = $2`,
+       AND viewer.session_token_hash = $2
+       AND viewer.access_expires_at > statement_timestamp()`,
     [request.params.roomId, tokenHash],
   );
 
@@ -435,17 +497,18 @@ app.put<{
     });
   }
 
-  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const tokenHash = createHash('sha256').update(token.toLowerCase()).digest('hex');
 
   const result = await pool.query<{
     choiceExists: boolean;
     nominationId: string | null;
   }>(
     `WITH voter AS (
-       SELECT m.id, m.room_id, r.nominations_close_at, r.voting_closes_at
+       SELECT m.id, m.room_id, r.nominations_close_at, r.voting_closes_at, m.access_expires_at
        FROM memberships AS m
        JOIN rooms AS r ON r.id = m.room_id
        WHERE m.room_id = $1 AND m.session_token_hash = $2
+       AND m.access_expires_at > statement_timestamp()
      ), choice AS (
        SELECT n.id
        FROM nominations AS n
@@ -459,10 +522,12 @@ app.put<{
        CROSS JOIN choice
        WHERE voter.nominations_close_at <= statement_timestamp()
          AND voter.voting_closes_at > clock_timestamp()
+         AND voter.access_expires_at > clock_timestamp()
        ON CONFLICT (membership_id) DO UPDATE
        SET nomination_id = EXCLUDED.nomination_id,
            updated_at = clock_timestamp()
        WHERE clock_timestamp() < (SELECT voting_closes_at FROM voter)
+         AND clock_timestamp() < (SELECT access_expires_at FROM voter)
        RETURNING nomination_id
      )
      SELECT EXISTS (SELECT 1 FROM choice) AS "choiceExists",
@@ -519,7 +584,7 @@ app.get<{ Params: { roomId: string } }>('/rooms/:roomId/results', {
     });
   }
 
-  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const tokenHash = createHash('sha256').update(token.toLowerCase()).digest('hex');
 
   const result = await pool.query<{
     votingClosed: boolean;
@@ -531,6 +596,7 @@ app.get<{ Params: { roomId: string } }>('/rooms/:roomId/results', {
        FROM rooms AS r
        JOIN memberships AS m ON m.room_id = r.id
        WHERE r.id = $1 AND m.session_token_hash = $2
+       AND m.access_expires_at > statement_timestamp()
      ), tallies AS (
        SELECT n.id, n.title, count(b.membership_id)::int AS vote_count
        FROM viewer AS v
