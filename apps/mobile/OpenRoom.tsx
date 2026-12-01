@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import VoteRoom from './VoteRoom';
 
@@ -71,44 +71,121 @@ export default function OpenRoom({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.screen}
-      keyboardShouldPersistTaps="handled"
+  <ScrollView
+    contentContainerStyle={styles.screen}
+    keyboardShouldPersistTaps="handled"
+  >
+    <Text style={styles.brand}>GroupVote</Text>
+
+    {room ? (
+      <VoteRoom key={room.roomId} roomId={room.roomId} role={room.role} />
+    ) : (
+      <>
+        <Text accessibilityRole="header" style={styles.heading}>
+          Open a room
+        </Text>
+
+        <Text style={styles.label}>Private access code</Text>
+        <TextInput
+          accessibilityLabel="Private access code"
+          style={styles.input}
+          placeholder="Paste your private access code"
+          placeholderTextColor="#765B50"
+          value={code}
+          onChangeText={setCode}
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!opening}
+        />
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: opening, busy: opening }}
+          disabled={opening}
+          onPress={openRoom}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            (pressed || opening) && styles.dimmedButton,
+          ]}
+        >
+          <Text style={styles.primaryButtonText}>
+            {opening ? 'Opening…' : 'Open room'}
+          </Text>
+        </Pressable>
+      </>
+    )}
+
+    {error ? <Text style={styles.error}>{error}</Text> : null}
+
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: opening }}
+      disabled={opening}
+      onPress={onBack}
+      style={styles.secondaryButton}
     >
-      <Text style={styles.heading}>{room ? 'Your vote room' : 'Open a room'}</Text>
-
-      {room ? (
-        <VoteRoom key={room.roomId} roomId={room.roomId} role={room.role} />
-      ) : (
-        <>
-          <Text style={styles.text}>Private access code</Text>
-          <TextInput
-            accessibilityLabel="Private access code"
-            style={styles.input}
-            value={code}
-            onChangeText={setCode}
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!opening}
-          />
-          <Button
-            title={opening ? 'Opening…' : 'Open room'}
-            onPress={openRoom}
-            disabled={opening}
-          />
-        </>
-      )}
-
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <Button title="Back to home" onPress={onBack} disabled={opening} />
-    </ScrollView>
-  );
+      <Text style={styles.secondaryButtonText}>Back to home</Text>
+    </Pressable>
+  </ScrollView>
+);
 }
 
 const styles = StyleSheet.create({
-  screen: { flexGrow: 1, backgroundColor: '#FFFFFF', padding: 24, paddingTop: 72, gap: 12 },
-  heading: { color: '#0F172A', fontSize: 28, fontWeight: 'bold' },
-  text: { color: '#0F172A', fontSize: 16 },
-  input: { color: '#0F172A', borderWidth: 1, borderColor: '#94A3B8', borderRadius: 8, padding: 12 },
-  error: { color: '#A32424' },
+  screen: {
+    flexGrow: 1,
+    backgroundColor: '#FFF5EA',
+    paddingHorizontal: 24,
+    paddingTop: 72,
+    paddingBottom: 32,
+    gap: 12,
+  },
+  brand: { color: '#8E2C21', fontSize: 16, fontWeight: '700' },
+  heading: {
+    color: '#281A16',
+    fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }),
+    fontSize: 36,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  label: { color: '#281A16', fontSize: 16, fontWeight: '600' },
+  input: {
+    minHeight: 48,
+    color: '#281A16',
+    backgroundColor: '#FFF9F2',
+    borderColor: '#DCC8BC',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 16,
+  },
+  primaryButton: {
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#B83A2D',
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 4,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  dimmedButton: { opacity: 0.7 },
+  secondaryButton: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+  },
+  secondaryButtonText: {
+    color: '#8E2C21',
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  error: { color: '#A32424', fontSize: 15 },
 });

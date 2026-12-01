@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import NominationForm from './NominationForm';
 
@@ -9,6 +9,11 @@ type RoomStatus = {
   participantLimit: number;
   phase: 'nominations' | 'voting' | 'results';
   myNominationId?: string | null;
+  votingClosesAt: string;
+  canJoin: boolean;
+  privateCode?: string;
+  accessExpiresAt?: string;
+
 };
 
 type Nomination = {
@@ -30,9 +35,17 @@ const apiUrl = process.env.EXPO_PUBLIC_API_URL;
 export default function VoteRoom({
   roomId,
   role,
+  privateCode,
+  accessExpiresAt,
+  inviteCode,
+  onShareInvite,
 }: {
   roomId: string;
   role: 'host' | 'guest';
+  privateCode?: string;
+  accessExpiresAt?: string;
+  inviteCode?: string;
+  onShareInvite?: () => void;
 }) {
   const [room, setRoom] = useState<RoomStatus | null>(null);
   const [options, setOptions] = useState<Nomination[] | null>(null);
@@ -42,6 +55,7 @@ export default function VoteRoom({
   const [voteError, setVoteError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [results, setResults] = useState<VoteResults | null>(null);
+  const [accessExpanded, setAccessExpanded] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -62,6 +76,18 @@ export default function VoteRoom({
 
         const headers = { Authorization: `Bearer ${token}` };
         const response = await fetch(`${apiUrl}/rooms/${roomId}`, { headers });
+
+        if (response.status === 401) {
+          if (active) {
+            setRoom(null);
+            setOptions(null);
+            setResults(null);
+            loadedOptions = false;
+            loadedResults = false;
+          }
+
+          throw new Error('This private access code is invalid or has expired.');
+        }
 
         if (!response.ok) {
           throw new Error(`Could not load the room (HTTP ${response.status}).`);
@@ -134,6 +160,7 @@ export default function VoteRoom({
 
   const currentChoice = savedId ?? room?.myNominationId;
   const selection = selectedId ?? currentChoice;
+  const voteDisabled = !selection || submitting || selection === currentChoice;
 
   async function castVote() {
     if (!apiUrl || !selection || submitting || room?.phase !== 'voting') return;
@@ -179,84 +206,208 @@ export default function VoteRoom({
 
       {room ? (
         <>
-          <Text style={styles.text}>{room.joinedCount}/{room.participantLimit} joined</Text>
-
           {room.phase === 'nominations' ? (
-            <NominationForm roomId={roomId} role={role} />
+            <NominationForm
+              roomId={roomId}
+              role={role}
+              participantSummary={`${room.joinedCount} of ${room.participantLimit} joined`}
+            />
           ) : (
-            <Text style={styles.question}>{room.question}</Text>
+            <Text
+                accessibilityRole="header"
+                style={room.phase === 'voting' ? styles.paperQuestion : styles.question}
+            >
+                {room.question}
+            </Text>
           )}
 
           {room.phase === 'voting' ? (
-            <>
-              <Text style={styles.text}>Choose one option</Text>
+            <View style={styles.ballot}>
+                <Text style={styles.paperMeta}>
+                    Voting open · Closes{' '}
+                    {new Date(room.votingClosesAt).toLocaleString([], {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                    })}
+                </Text>
 
-              {options === null ? <Text style={styles.text}>Loading ballot…</Text> : null}
-              {options?.length === 0 ? (
-                <Text style={styles.text}>No options were nominated.</Text>
-              ) : null}
+                {options === null && !refreshError ? (
+                    <Text style={styles.text}>Loading ballot…</Text>
+                ) : null}
 
-              {options?.map((option) => (
-                <Button
-                  key={option.id}
-                  title={selection === option.id ? `✓ ${option.title}` : option.title}
-                  onPress={() => {
-                    setSelectedId(option.id);
-                    setVoteError('');
-                  }}
-                  disabled={submitting}
-                />
-              ))}
+                {options?.length === 0 ? (
+                    <Text style={styles.text}>No options were nominated.</Text>
+                ) : null}
 
-              {options?.length ? (
-                <Button
-                  title={submitting ? 'Saving…' : currentChoice ? 'Update vote' : 'Cast vote'}
-                  onPress={castVote}
-                  disabled={!selection || submitting || selection === currentChoice}
-                />
-              ) : null}
+                {options?.length ? (
+                <>
+                    <View accessibilityRole="radiogroup" style={styles.paperOptions}>
+                        {options.map((option) => {
+                            const checked = selection === option.id;
 
-              {savedChoice ? (
-                <Text style={styles.text}>Your saved vote is {savedChoice.title}.</Text>
-              ) : null}
-              {voteError ? <Text style={styles.error}>{voteError}</Text> : null}
-            </>
-          ) : null}
+                            return (
+                            <Pressable
+                                key={option.id}
+                                accessibilityRole="radio"
+                                accessibilityLabel={option.title}
+                                accessibilityState={{ checked, disabled: submitting }}
+                                disabled={submitting}
+                                onPress={() => {
+                                setSelectedId(option.id);
+                                setVoteError('');
+                                }}
+                                style={[styles.paperOption, checked && styles.paperOptionChecked]}
+                            >
+                                <View style={[styles.radio, checked && styles.radioChecked]}>
+                                    {checked ? <View style={styles.radioDot} /> : null}
+                                </View>
+                                <Text style={styles.paperOptionTitle}>{option.title}</Text>
+                            </Pressable>
+                        );
+                    })}
+                    </View>
+
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: voteDisabled, busy: submitting }}
+                        disabled={voteDisabled}
+                        onPress={castVote}
+                        style={({ pressed }) => [
+                            styles.paperButton,
+                            voteDisabled && styles.paperButtonDisabled,
+                            pressed && styles.paperButtonPressed,
+                        ]}
+                    >
+                    <Text style={styles.paperButtonText}>
+                        {submitting ? 'Saving…' : currentChoice ? 'Update vote' : 'Cast vote'}
+                    </Text>
+                    </Pressable>
+                </>
+    ) : null}
+
+        {savedChoice ? (
+        <Text style={styles.text}>Your saved vote is {savedChoice.title}.</Text>
+        ) : null}
+        {voteError ? <Text style={styles.error}>{voteError}</Text> : null}
+    </View>
+    ) : null}
 
           {room.phase === 'results' ? (
-            <View style={styles.section}>
-                <Text style={styles.question}>Results</Text>
+  <View style={styles.resultsPanel}>
+    <Text accessibilityRole="header" style={styles.resultHeading}>
+      Results
+    </Text>
 
-                {results ? (
-                    <>
-                        {results.outcome === 'winner' ? (
-                        <Text style={styles.text}>Winner: {results.winners[0]?.title}</Text>
-                        ) : null}
+    {results ? (
+      <>
+        <View style={styles.outcomeCard}>
+          <Text style={styles.outcomeLabel}>
+            {results.outcome === 'winner'
+              ? 'Winner'
+              : results.outcome === 'tie'
+                ? 'Tie'
+                : 'No votes cast'}
+          </Text>
 
-                        {results.outcome === 'tie' ? (
-                        <Text style={styles.text}>
-                            Tie: {results.winners.map((winner) => winner.title).join(', ')}
-                        </Text>
-                        ) : null}
+{results.winners.length > 0 ? (
+  <View style={styles.outcomeWinnerRow}>
+    <Text style={[styles.outcomeTitle, styles.outcomeWinnerName]}>
+      {results.winners.map((winner) => winner.title).join(', ')}
+    </Text>
 
-                        {results.outcome === 'no_votes' ? (
-                        <Text style={styles.text}>No votes cast.</Text>
-                        ) : null}
+    {results.outcome === 'winner' && results.winners[0] ? (
+      <Text style={styles.resultMeta}>
+        {results.winners[0].voteCount}{' '}
+        {results.winners[0].voteCount === 1 ? 'vote' : 'votes'}
+      </Text>
+    ) : null}
+  </View>
+) : null}
 
-                        <Text style={styles.text}>Total votes: {results.totalVotes}</Text>
+          
+        </View>
 
-                        {results.nominations.map((option) => (
-                        <Text key={option.id} style={styles.text}>
-                            {option.title} — {option.voteCount}{' '}
-                            {option.voteCount === 1 ? 'vote' : 'votes'}
-                        </Text>
-                        ))}
-                    </>
-                ) : !refreshError ? (
-                    <Text style={styles.text}>Loading results…</Text>
-                ) : null}
+        {(results.nominations.length > 1 || results.outcome !== 'winner')
+        ? results.nominations.map((option) => {
+          const isWinner = results.winners.some((winner) => winner.id === option.id);
+
+          return (
+            <View
+              key={option.id}
+              style={[styles.resultRow, isWinner && styles.resultRowWinner]}
+            >
+              <Text style={styles.resultOption}>{option.title}</Text>
+              <Text style={styles.resultMeta}>
+                {option.voteCount} {option.voteCount === 1 ? 'vote' : 'votes'}
+              </Text>
             </View>
-          ) : null}
+          );
+        })
+        : null}
+        <View style={styles.resultDivider} />
+        <Text style={styles.resultParticipation}>
+            {results.totalVotes} of {room.joinedCount} voted
+          </Text>
+      </>
+    ) : !refreshError ? (
+      <Text style={styles.text}>Loading results…</Text>
+    ) : null}
+  </View>
+) : null}
+
+{role === 'host' && room.canJoin && inviteCode && onShareInvite ? (
+  <View style={styles.invitePanel}>
+    <Text selectable style={styles.inviteCode}>
+      Invite code: {inviteCode}
+    </Text>
+
+    <Pressable
+      accessibilityRole="button"
+      onPress={onShareInvite}
+      style={styles.roomAccessButton}
+    >
+      <Text style={styles.shareInviteButton}>Share invite code</Text>
+    </Pressable>
+  </View>
+) : null}
+
+{privateCode && accessExpiresAt ? (
+  <View style={styles.roomAccess}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: accessExpanded }}
+      onPress={() => setAccessExpanded((expanded) => !expanded)}
+      style={styles.roomAccessButton}
+    >
+      <Text style={styles.roomAccessLabel}>Room access</Text>
+      <Text style={styles.paperMeta}>
+        {accessExpanded ? 'Hide' : 'Show'}
+      </Text>
+    </Pressable>
+
+    {accessExpanded ? (
+      <View style={styles.privateAccessDetails}>
+        <Text style={styles.paperMeta}>Private access code</Text>
+        <Text selectable style={styles.privateAccessCode}>
+          {privateCode}
+        </Text>
+        <Text style={styles.resultMeta}>
+          Expires{' '}
+          {new Date(accessExpiresAt).toLocaleString('en-SG', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+          })}
+        </Text>
+      </View>
+    ) : null}
+  </View>
+) : null}
         </>
       ) : null}
     </View>
@@ -268,4 +419,181 @@ const styles = StyleSheet.create({
   question: { color: '#0F172A', fontSize: 22, fontWeight: '700' },
   text: { color: '#0F172A', fontSize: 16 },
   error: { color: '#A32424' },
+  ballot: { gap: 14 },
+paperQuestion: {
+  color: '#281A16',
+  fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }),
+  fontSize: 36,
+  fontWeight: '700',
+},
+paperMeta: { color: '#694C41', fontSize: 15, fontWeight: '600' },
+paperOptions: { gap: 10 },
+paperOption: {
+  minHeight: 58,
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 12,
+  paddingHorizontal: 16,
+  paddingVertical: 12,
+  backgroundColor: '#FFF9F2',
+  borderColor: '#DCC8BC',
+  borderWidth: 1,
+  borderRadius: 12,
+},
+paperOptionChecked: { backgroundColor: '#F9DCD3', borderColor: '#B83A2D' },
+paperOptionTitle: { flex: 1, color: '#281A16', fontSize: 17, fontWeight: '600' },
+radio: {
+  width: 22,
+  height: 22,
+  borderRadius: 11,
+  borderWidth: 2,
+  borderColor: '#765B50',
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+radioChecked: { borderColor: '#B83A2D' },
+radioDot: {
+  width: 10,
+  height: 10,
+  borderRadius: 5,
+  backgroundColor: '#B83A2D',
+},
+paperButton: {
+  minHeight: 52,
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 14,
+  backgroundColor: '#B83A2D',
+  borderRadius: 12,
+},
+paperButtonDisabled: { backgroundColor: '#765B50' },
+paperButtonPressed: { opacity: 0.85 },
+paperButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+resultHeading: {
+  color: '#281A16',
+  fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }),
+  fontSize: 26,
+  fontWeight: '700',
+},
+
+outcomeLabel: { color: '#8E2C21', fontSize: 15, fontWeight: '700' },
+outcomeTitle: {
+  color: '#281A16',
+  fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }),
+  fontSize: 30,
+  fontWeight: '700',
+},
+resultMeta: { color: '#694C41', fontSize: 15 },
+resultRow: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 12,
+  padding: 14,
+  backgroundColor: '#FFF9F2',
+  borderColor: '#DCC8BC',
+  borderWidth: 1,
+  borderRadius: 12,
+},
+resultRowWinner: { backgroundColor: '#F9DCD3', borderColor: '#B83A2D' },
+resultOption: { flex: 1, color: '#281A16', fontSize: 16, fontWeight: '600' },
+resultsPanel: {
+  gap: 12,
+  padding: 16,
+  backgroundColor: '#FFF5EA',
+  borderColor: '#DCC8BC',
+  borderWidth: 1,
+  borderRadius: 16,
+},
+outcomeCard: {
+  gap: 6,
+  padding: 18,
+  backgroundColor: '#F9DCD3',
+  borderColor: '#D99B8D',
+  borderWidth: 1,
+  borderRadius: 12,
+},
+outcomeWinnerRow: {
+  flexDirection: 'row',
+  alignItems: 'baseline',
+  gap: 12,
+},
+outcomeWinnerName: {
+  flex: 1,
+},
+resultParticipation: {
+  color: '#694C41',
+  fontSize: 15,
+  textAlign: 'center',
+  marginTop: 3,
+  width: '100%',
+},
+resultDivider: {
+  height: 1,
+  backgroundColor: '#DCC8BC',
+  width: '100%',
+  marginTop: 0,
+  marginBottom: 0,
+},
+roomAccess: {
+  gap: 8,
+  borderTopWidth: 1,
+  borderTopColor: '#DCC8BC',
+  marginTop: 8,
+},
+roomAccessButton: {
+  minHeight: 48,
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+},
+roomAccessLabel: {
+  color: '#8E2C21',
+  fontSize: 16,
+  fontWeight: '600',
+},
+invitePanel: {
+  gap: 0,
+  paddingHorizontal: 14,
+  paddingTop: 12,
+  paddingBottom: 4,
+  backgroundColor: '#FFF9F2',
+  borderColor: '#DCC8BC',
+  borderWidth: 1,
+  borderRadius: 12,
+},
+shareInviteButton: {
+  paddingHorizontal: 12,
+  minHeight: 0,
+  color: '#8E2C21',
+  fontSize: 16,
+  fontWeight: '600',
+  justifyContent: 'center',
+},
+inviteCode: {
+  color: '#281A16',
+  fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
+  fontSize: 13,
+  fontWeight: '600',
+  letterSpacing: 1,
+  paddingHorizontal: 12,
+  paddingVertical: 10,
+  backgroundColor: '#FFF9F2',
+  borderColor: '#DCC8BC',
+  borderWidth: 1,
+  borderRadius: 8,
+},
+privateAccessDetails: {
+  gap: 6,
+  padding: 12,
+  backgroundColor: '#FFF9F2',
+  borderWidth: 1,
+  borderColor: '#DCC8BC',
+  borderRadius: 12,
+},
+privateAccessCode: {
+  color: '#281A16',
+  fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
+  fontSize: 14,
+  lineHeight: 21,
+},
 });

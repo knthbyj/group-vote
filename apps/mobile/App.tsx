@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Button, ScrollView, Share, StyleSheet, Text, TextInput, View, Pressable, Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import JoinVote from './JoinVote';
 import VoteRoom from './VoteRoom';
@@ -119,43 +119,49 @@ export default function App() {
       contentContainerStyle={styles.container}
       keyboardShouldPersistTaps="handled"
     >
-      <Text style={styles.heading}>{room ? 'Your vote room' : 'Create vote'}</Text>
+      <View style={styles.header}>
+  <Text style={styles.brand}>GroupVote</Text>
+  {!room ? (
+    <Text accessibilityRole="header" style={styles.heading}>
+      Create a vote
+    </Text>
+  ) : null}
+</View>
 
       {room ? (
         <View style={styles.form}>
-          <VoteRoom key={room.roomId} roomId={room.roomId} role="host" />
-          {privateCode ? (
-                          <>
-                          <Text style={styles.text}>
-                              Private access code. Save it somewhere only you can access.
-                          </Text>
-                          <Text selectable style={styles.text}>{privateCode}</Text>
-                          <Text style={styles.text}>
-                              Expires {new Date(room.accessExpiresAt).toLocaleString()}
-                          </Text>
-                          </>
-                      ) : null}
-          <Text selectable>Invite code: {room.inviteCode}</Text>
-          <Button
-            title="Share invite code"
-            onPress={async () => {
-              try {
-                await Share.share({ message: `Join my GroupVote room. Code: ${room.inviteCode}` });
-              } catch {
-                setError('Could not open sharing. You can copy the invite code above.');
-              }
-            }}
-          />
-          <Button
-            title="Create another vote"
-            onPress={() => {
-              setRoom(null);
-              setPrivateCode('');
-              setQuestion('');
-              setError('');
-              
-            }}
-          />
+          <VoteRoom
+  key={room.roomId}
+  roomId={room.roomId}
+  role="host"
+  privateCode={privateCode}
+  accessExpiresAt={room.accessExpiresAt}
+  inviteCode={room.inviteCode}
+  onShareInvite={async () => {
+    setError('');
+
+    try {
+      await Share.share({
+        message: `Join my GroupVote room. Code: ${room.inviteCode}`,
+      });
+    } catch {
+      setError('Could not open sharing. You can copy the invite code in the room.');
+    }
+  }}
+/>
+
+<Pressable
+  accessibilityRole="button"
+  style={styles.secondaryButton}
+  onPress={() => {
+    setRoom(null);
+    setPrivateCode('');
+    setQuestion('');
+    setError('');
+  }}
+>
+  <Text style={styles.secondaryButtonText}>Create another vote</Text>
+</Pressable>
         </View>
       ) : (
         <View style={styles.form}>
@@ -208,25 +214,48 @@ export default function App() {
     keyboardType="number-pad"
   />
 
-  <Button
-    title={saving ? 'Creating…' : 'Create vote'}
-    onPress={createRoom}
-    disabled={saving}
-  />
-  <Button 
-    title="Join an existing vote" 
-    disabled={saving}
-    onPress={() => setShowJoin(true)} 
-  />
-  <Button
-    title="Open with private access code"
+  <Pressable
+  accessibilityRole="button"
+  accessibilityState={{ disabled: saving, busy: saving }}
+  disabled={saving}
+  onPress={createRoom}
+  style={({ pressed }) => [
+    styles.primaryButton,
+    (pressed || saving) && styles.dimmedButton,
+  ]}
+>
+  <Text style={styles.primaryButtonText}>
+    {saving ? 'Creating…' : 'Create vote'}
+  </Text>
+</Pressable>
+
+<View style={styles.roomActions}>
+  <Pressable
+    accessibilityRole="button"
     disabled={saving}
     onPress={() => {
-      setRoom(null);
+      setError('');
+      setShowJoin(true);
+    }}
+    style={styles.secondaryButton}
+  >
+    <Text style={styles.secondaryButtonText}>Join a vote</Text>
+  </Pressable>
+
+  <Pressable
+    accessibilityRole="button"
+    disabled={saving}
+    onPress={() => {
       setError('');
       setShowOpen(true);
     }}
-  />
+    style={styles.secondaryButton}
+  >
+    <Text style={styles.secondaryButtonText}>
+      Open with private access code
+    </Text>
+  </Pressable>
+</View>
 
   </View>
       )}
@@ -239,32 +268,75 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFF5EA',
     paddingHorizontal: 24,
     paddingTop: 72,
     paddingBottom: 32,
-    gap: 20,
+    gap: 22,
   },
+  header: { gap: 8 },
+  brand: { color: '#8E2C21', fontSize: 16, fontWeight: '700' },
   heading: {
-    color: '#0F172A',
-    fontSize: 28,
-    fontWeight: 'bold',
+    color: '#281A16',
+    fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }),
+    fontSize: 36,
+    fontWeight: '700',
   },
   form: { gap: 10 },
-  label: {
-    color: '#0F172A',
+  label: { color: '#281A16', fontSize: 16, fontWeight: '600' },
+  input: {
+    minHeight: 48,
+    color: '#281A16',
+    backgroundColor: '#FFF9F2',
+    borderColor: '#DCC8BC',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 6,
+    fontSize: 16,
+  },
+  primaryButton: {
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#B83A2D',
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 4,
+  },
+  primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  dimmedButton: { opacity: 0.7 },
+  roomActions: {
+    borderTopWidth: 1,
+    borderTopColor: '#DCC8BC',
+    marginTop: 8,
+    paddingTop: 4,
+  },
+  secondaryButton: {
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  secondaryButtonText: {
+    color: '#8E2C21',
     fontSize: 16,
     fontWeight: '600',
+    textAlign: 'center',
   },
-  input: {
-    color: '#0F172A',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#94A3B8',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 16,
-  },
-  text: { color: '#0F172A', fontSize: 16 },
+  inviteCode: {
+  color: '#281A16',
+  fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
+  fontSize: 10,
+  fontWeight: '600',
+  letterSpacing: 1,
+  paddingHorizontal: 12,
+  paddingVertical: 10,
+  backgroundColor: '#FFF9F2',
+  borderColor: '#DCC8BC',
+  borderWidth: 1,
+  borderRadius: 8,
+},
   error: { color: '#A32424' },
 });

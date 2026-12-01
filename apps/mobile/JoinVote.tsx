@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
+import { Button, ScrollView, StyleSheet, Text, TextInput, Pressable, Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import VoteRoom from './VoteRoom';
 
@@ -111,23 +111,16 @@ export default function JoinVote({ onBack }: { onBack: () => void }) {
 }
   return (
     <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
-      <Text style={styles.heading}>Join vote</Text>
+      <Text style={styles.brand}>GroupVote</Text>
+        {!room ? (
+          <Text accessibilityRole="header" style={styles.heading}>
+            Join a vote
+          </Text>
+        ) : null}
 
       {room ? (
         <>
-            <VoteRoom key={room.roomId} roomId={room.roomId} role="guest" />
-
-            {privateCode ? (
-                <>
-                <Text style={styles.text}>
-                    Private access code. Save it somewhere only you can access.
-                </Text>
-                <Text selectable style={styles.text}>{privateCode}</Text>
-                <Text style={styles.text}>
-                    Expires {new Date(room.accessExpiresAt).toLocaleString()}
-                </Text>
-                </>
-            ) : null}
+            <VoteRoom key={room.roomId} roomId={room.roomId} privateCode={privateCode} accessExpiresAt={room.accessExpiresAt} role="guest" />
         </>
         
       ) : (
@@ -151,20 +144,103 @@ export default function JoinVote({ onBack }: { onBack: () => void }) {
             maxLength={60}
           />
 
-          <Button title={joining ? 'Joining…' : 'Join vote'} onPress={joinRoom} disabled={joining} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: joining, busy: joining }}
+            disabled={joining}
+            onPress={joinRoom}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              (pressed || joining) && styles.dimmedButton,
+            ]}
+          >
+            <Text style={styles.primaryButtonText}>
+              {joining ? 'Joining…' : 'Join vote'}
+            </Text>
+          </Pressable>
         </>
       )}
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      <Button title="Back to Create vote" onPress={onBack} disabled={joining} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: joining }}
+        disabled={joining}
+        onPress={onBack}
+        style={styles.secondaryButton}
+      >
+        <Text style={styles.secondaryButtonText}>Back to home</Text>
+      </Pressable>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flexGrow: 1, backgroundColor: '#FFFFFF', padding: 24, paddingTop: 72, gap: 12 },
-  heading: { color: '#0F172A', fontSize: 28, fontWeight: 'bold' },
-  text: { color: '#0F172A', fontSize: 16 },
-  input: { color: '#0F172A', borderWidth: 1, borderColor: '#94A3B8', borderRadius: 8, padding: 12 },
-  error: { color: '#A32424' },
+  screen: {
+    flexGrow: 1,
+    backgroundColor: '#FFF5EA',
+    paddingHorizontal: 24,
+    paddingTop: 72,
+    paddingBottom: 32,
+    gap: 12,
+  },
+  brand: {
+    color: '#8E2C21',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  heading: {
+    color: '#281A16',
+    fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }),
+    fontSize: 36,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  text: {
+    color: '#281A16',
+    fontSize: 16,
+  },
+  input: {
+    minHeight: 48,
+    color: '#281A16',
+    backgroundColor: '#FFF9F2',
+    borderColor: '#DCC8BC',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 16,
+  },
+  primaryButton: {
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#B83A2D',
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 4,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  dimmedButton: { opacity: 0.7 },
+  secondaryButton: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+  },
+  secondaryButtonText: {
+    color: '#8E2C21',
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  error: {
+    color: '#A32424',
+    fontSize: 15,
+  },
 });

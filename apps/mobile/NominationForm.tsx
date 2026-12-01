@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Button, StyleSheet, Text, TextInput, View, Platform, Pressable } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
 
@@ -8,9 +8,11 @@ const apiUrl = process.env.EXPO_PUBLIC_API_URL;
 export default function NominationForm({
   roomId,
   role = 'guest',
+  participantSummary,
 }: {
   roomId: string;
   role?: 'host' | 'guest';
+  participantSummary?: string;
 }) {
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
@@ -119,13 +121,18 @@ export default function NominationForm({
   return (
     <View style={styles.form}>
         {questionError ? (
-            <Text style={styles.error}>{questionError}</Text>
+          <Text style={styles.error}>{questionError}</Text>
         ) : (
-        <Text style={styles.question}>
+          <Text style={styles.question}>
             {question || 'Loading vote question…'}
-        </Text>
+          </Text>
         )}
-      <Text style={styles.label}>Your nomination</Text>
+
+        {participantSummary ? (
+          <Text style={styles.participantSummary}>{participantSummary}</Text>
+        ) : null}
+
+<Text style={styles.label}>Your nomination</Text>
       <TextInput
         accessibilityLabel="Your nomination"
         style={styles.input}
@@ -136,11 +143,21 @@ export default function NominationForm({
         maxLength={120}
         editable={!submitting}
       />
-      <Button
-        title={submitting ? 'Adding…' : 'Add nomination'}
-        onPress={submitNomination}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: submitting, busy: submitting }}
         disabled={submitting}
-      />
+        onPress={submitNomination}
+        style={({ pressed }) => [
+          styles.saveButton,
+          submitting && styles.saveButtonDisabled,
+          pressed && styles.saveButtonPressed,
+        ]}
+        >
+        <Text style={styles.saveButtonText}>
+          {submitting ? 'Saving…' : 'Save nomination'}
+        </Text>
+      </Pressable>
       {message ? <Text style={styles.label}>{message}</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </View>
@@ -149,19 +166,43 @@ export default function NominationForm({
 
 const styles = StyleSheet.create({
   form: { gap: 10 },
-  label: { color: '#0F172A', fontSize: 16 },
-  input: {
-    color: '#0F172A',
-    borderWidth: 1,
-    borderColor: '#94A3B8',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 16,
-  },
   question: {
-  color: '#0F172A',
-  fontSize: 22,
+  color: '#281A16',
+  fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }),
+  fontSize: 36,
   fontWeight: '700',
 },
+label: {
+  color: '#281A16',
+  fontSize: 16,
+},
+input: {
+  minHeight: 58,
+  paddingHorizontal: 16,
+  paddingVertical: 12,
+  backgroundColor: '#FFF9F2',
+  color: '#281A16',
+  borderColor: '#DCC8BC',
+  borderWidth: 1,
+  borderRadius: 12,
+  fontSize: 17,
+},
+saveButton: {
+  minHeight: 52,
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 14,
+  backgroundColor: '#B83A2D',
+  borderRadius: 12,
+},
+saveButtonDisabled: { backgroundColor: '#765B50' },
+saveButtonPressed: { opacity: 0.85 },
+saveButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+participantSummary: {
+  color: '#694C41',
+  fontSize: 14,
+  fontWeight: '500',
+},
   error: { color: '#A32424' },
+  
 });
